@@ -28,6 +28,17 @@
                     v-model="queryType"
                 />
             </div>
+            <div class="my-2" v-if="pageType === TransactionListPageType.List.type || pageType === TransactionListPageType.Gallery.type">
+                <span class="mx-3 text-body-medium">{{ tt('Transactions Per Page') }}</span>
+                <v-select class="mt-1" density="compact"
+                          item-title="name"
+                          item-value="value"
+                          :aria-label="tt('Transactions Per Page')"
+                          :disabled="loading"
+                          :items="allPageCounts"
+                          v-model="countPerPage"
+                />
+            </div>
             <li class="nav-link" :key="idx" v-for="(recentDateRange, idx) in recentMonthDateRanges">
                 <a class="d-flex align-center cursor-pointer my-1"
                    :class="{ 'router-link-active router-link-exact-active': recentDateRangeIndex === idx, 'disabled': loading }"
@@ -676,15 +687,7 @@
                             </div>
                         </v-card-text>
 
-                        <div class="d-flex flex-wrap align-center justify-center ga-3 mt-2 mb-4 px-4"
-                             v-if="pageType === TransactionListPageType.List.type || pageType === TransactionListPageType.Gallery.type">
-                            <v-select class="flex-grow-0" density="compact" variant="outlined" width="200" hide-details
-                                      item-title="name"
-                                      item-value="value"
-                                      :label="tt('Transactions Per Page')"
-                                      :disabled="loading"
-                                      :items="allPageCounts"
-                                      v-model="countPerPage"/>
+                        <div class="mt-2 mb-4" v-if="pageType === TransactionListPageType.List.type || pageType === TransactionListPageType.Gallery.type">
                             <pagination-buttons density="comfortable"
                                                 :totalPageCount="totalPageCount" :disabled="loading"
                                                 v-model="paginationCurrentPage"></pagination-buttons>
