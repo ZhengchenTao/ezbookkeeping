@@ -25,7 +25,7 @@
 - 桌面端 ListPage：账户卡片余额旁显示「Available: ¥xxx」
 - 语言包：中英繁均已添加 `"Credit Limit"` / `"Available"`
 
-> **v2.1.1 起：额度模型采用上游实现**（`AccountExtend.CreditCardLimit` + `creditCardLimit` API/前端字段），保留旧 `creditLimit` 数据读兼容。移动端账户列表恢复同时显示未清余额和可用额度，移除上游二选一切换及其默认设置；分类汇总显示未清余额。桌面端沿用上游的同时展示。
+> **当前实现**：额度模型采用上游的 `AccountExtend.CreditCardLimit` 和 `creditCardLimit` API/前端字段，保留旧 `creditLimit` 数据读兼容。手机单一账户和多子账户的编辑页各使用一处上游额度输入。手机账户列表同时显示未清余额和可用额度，分类汇总显示未清余额。桌面端沿用上游的同时展示。
 
 ### 2. 🟢 按账户筛选交易时顶部显示账户信息卡
 **描述：** 在按单个账户筛选的交易列表顶部，显示账户图标、名称和余额/可用额度。
