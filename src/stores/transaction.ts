@@ -15,8 +15,9 @@ import { type BigDecimal } from '@/core/numeral.ts';
 import { type TextualYearMonth, DateRange } from '@/core/datetime.ts';
 import { KeywordMatchMode } from '@/core/text.ts';
 import { CategoryType } from '@/core/category.ts';
-import type { ImportFileTypeSupportedAdditionalOptions } from '@/core/file.ts';
 import { TransactionType, TransactionTagFilterType } from '@/core/transaction.ts';
+import type { ImportFileTypeSupportedAdditionalOptions } from '@/core/import_transaction.ts';
+
 import { TRANSACTION_MIN_AMOUNT, TRANSACTION_MAX_AMOUNT } from '@/consts/transaction.ts';
 import { KnownErrorCode } from '@/consts/api.ts';
 
@@ -63,6 +64,8 @@ import { parseDateTimeFromUnixTimeWithTimezoneOffset, getCurrentUnixTime, getTim
 import { BIG_DECIMAL_ZERO, parseBigDecimal, getAmountWithDecimalNumberCount } from '@/lib/numeral.ts';
 import { getCurrencyFraction } from '@/lib/currency.ts';
 import { getFirstVisibleCategoryId } from '@/lib/category.ts';
+import { clearTransactionPictureCache, deleteTransactionPictureCacheEntries } from '@/lib/cache.ts';
+import { isTransactionsEquals } from '@/lib/transaction.ts';
 import services, { type ApiResponsePromise } from '@/lib/services.ts';
 import { generateRandomUUID } from '@/lib/misc.ts';
 import logger from '@/lib/logger.ts';
@@ -116,6 +119,11 @@ export interface TransactionMonthList {
     readonly inflowOutflowDailyTotalAmounts: Record<string, TransactionTotalAmount>;
     readonly incomeExpenseTotalAmount: TransactionTotalAmount;
     readonly incomeExpenseDailyTotalAmounts: Record<string, TransactionTotalAmount>;
+}
+
+export interface TransactionListResult {
+    readonly isUpToDate: boolean;
+    readonly result: TransactionPageWrapper;
 }
 
 export const useTransactionsStore = defineStore('transactions', () => {
@@ -192,6 +200,20 @@ export const useTransactionsStore = defineStore('transactions', () => {
     const hasMoreTransaction = computed<boolean>(() => {
         return transactionsNextTimeId.value > 0;
     });
+
+    function getTransactionListForComparison(): Transaction[] {
+        return transactions.value.flatMap(transactionMonth => transactionMonth.items).sort((transaction1, transaction2) => {
+            if (transaction1.time !== transaction2.time) {
+                return transaction2.time - transaction1.time;
+            }
+
+            if (transaction1.id.length !== transaction2.id.length) {
+                return transaction2.id.length - transaction1.id.length;
+            }
+
+            return transaction1.id === transaction2.id ? 0 : transaction1.id < transaction2.id ? 1 : -1;
+        });
+    }
 
     function loadTransactionList({ transactionPageWrapper, reload, autoExpand, defaultCurrency, nextTimeSequenceId }: { transactionPageWrapper: TransactionPageWrapper, reload: boolean, autoExpand: boolean, defaultCurrency: string, nextTimeSequenceId?: number }): void {
         if (reload) {
@@ -968,7 +990,7 @@ export const useTransactionsStore = defineStore('transactions', () => {
         };
     }
 
-    function loadTransactions({ reload, count, page, mustHavePictures, withCount, withPictures, autoExpand, defaultCurrency }: { reload?: boolean, count?: number, page?: number, mustHavePictures?: boolean, withCount?: boolean, withPictures?: boolean, autoExpand: boolean, defaultCurrency: string }): Promise<TransactionPageWrapper> {
+    function loadTransactions({ reload, force, count, page, mustHavePictures, withCount, withPictures, autoExpand, defaultCurrency }: { reload?: boolean, force?: boolean, count?: number, page?: number, mustHavePictures?: boolean, withCount?: boolean, withPictures?: boolean, autoExpand: boolean, defaultCurrency: string }): Promise<TransactionListResult> {
         let actualMaxTime = transactionsNextTimeId.value;
 
         if (reload && transactionsFilter.value.maxTime > 0) {
@@ -1019,6 +1041,8 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     totalCount: data.result.totalCount
                 };
 
+                const previousTransactions = force ? getTransactionListForComparison() : [];
+
                 loadTransactionList({
                     transactionPageWrapper: transactionPageWrapper,
                     reload: !!reload,
@@ -1027,13 +1051,18 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     nextTimeSequenceId: data.result.nextTimeSequenceId
                 });
 
+                const isUpToDate = !!force && isTransactionsEquals(previousTransactions, getTransactionListForComparison());
+
                 if (reload) {
                     if (transactionListStateInvalid.value) {
                         updateTransactionListInvalidState(false);
                     }
                 }
 
-                resolve(transactionPageWrapper);
+                resolve({
+                    isUpToDate: isUpToDate,
+                    result: transactionPageWrapper
+                });
             }).catch(error => {
                 logger.error('failed to load transaction list', error);
 
@@ -1061,7 +1090,7 @@ export const useTransactionsStore = defineStore('transactions', () => {
         });
     }
 
-    function loadMonthlyAllTransactions({ year, month, mustHavePictures, withPictures, autoExpand, defaultCurrency }: { year: number, month: number, mustHavePictures?: boolean, withPictures?: boolean, autoExpand: boolean, defaultCurrency: string }): Promise<TransactionPageWrapper> {
+    function loadMonthlyAllTransactions({ year, month, force, mustHavePictures, withPictures, autoExpand, defaultCurrency }: { year: number, month: number, force?: boolean, mustHavePictures?: boolean, withPictures?: boolean, autoExpand: boolean, defaultCurrency: string }): Promise<TransactionListResult> {
         return new Promise((resolve, reject) => {
             services.getAllTransactionsByMonth({
                 year: year,
@@ -1099,6 +1128,8 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     totalCount: data.result.totalCount
                 };
 
+                const previousTransactions = force ? getTransactionListForComparison() : [];
+
                 loadTransactionList({
                     transactionPageWrapper: transactionPageWrapper,
                     reload: true,
@@ -1106,11 +1137,16 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     defaultCurrency: defaultCurrency
                 });
 
+                const isUpToDate = !!force && isTransactionsEquals(previousTransactions, getTransactionListForComparison());
+
                 if (transactionListStateInvalid.value) {
                     updateTransactionListInvalidState(false);
                 }
 
-                resolve(transactionPageWrapper);
+                resolve({
+                    isUpToDate: isUpToDate,
+                    result: transactionPageWrapper
+                });
             }).catch(error => {
                 logger.error('failed to load monthly all transaction list', error);
 
@@ -1276,6 +1312,42 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     } else {
                         reject({ message: 'Unable to save transaction' });
                     }
+                } else {
+                    reject(error);
+                }
+            });
+        });
+    }
+
+    function batchCreateTransactions({ transactions }: { transactions: Transaction[] }): Promise<Transaction[]> {
+        return new Promise((resolve, reject) => {
+            services.addTransactionBatch({
+                transactions: transactions.map(transaction => transaction.toCreateRequest(''))
+            }).then(response => {
+                const data = response.data;
+
+                if (!data || !data.success || !data.result) {
+                    reject({ message: 'Unable to add transactions' });
+                    return;
+                }
+
+                updateStoreInvalidState({
+                    transactionList: true,
+                    reconciliationStatement: true,
+                    accountList: true,
+                    overview: true,
+                    statistics: true,
+                    explorer: true
+                });
+
+                resolve(data.result.map(transaction => Transaction.of(transaction)));
+            }).catch(error => {
+                logger.error('Unable to add transactions', error);
+
+                if (error.response && error.response.data && error.response.data.errorMessage) {
+                    reject({ error: error.response.data });
+                } else if (!error.processed) {
+                    reject({ message: 'Unable to add transactions' });
                 } else {
                     reject(error);
                 }
@@ -1564,6 +1636,12 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     explorer: true
                 });
 
+                if (transaction.pictures && transaction.pictures.length > 0) {
+                    deleteTransactionPictureCacheEntries(...transaction.pictures.map(p => p.originalUrl)).catch(error => {
+                        logger.warn('failed to delete transaction picture cache entries', error);
+                    });
+                }
+
                 resolve(data.result);
             }).catch(error => {
                 logger.error('failed to delete transaction', error);
@@ -1599,6 +1677,10 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     overview: true,
                     statistics: true,
                     explorer: true
+                });
+
+                clearTransactionPictureCache().catch(error => {
+                    logger.warn('failed to clear transaction picture cache', error);
                 });
 
                 resolve(data.result);
@@ -1830,9 +1912,17 @@ export const useTransactionsStore = defineStore('transactions', () => {
                     return;
                 }
 
+                deleteTransactionPictureCacheEntries(pictureInfo.originalUrl).catch(error => {
+                    logger.warn('failed to delete transaction picture cache entry', error);
+                });
+
                 resolve(data.result);
             }).catch(error => {
                 logger.error('failed to remove transaction picture', error);
+
+                deleteTransactionPictureCacheEntries(pictureInfo.originalUrl).catch(error => {
+                    logger.warn('failed to delete transaction picture cache entry', error);
+                });
 
                 if (error.response && error.response.data && error.response.data.errorMessage) {
                     reject({ error: error.response.data });
@@ -1845,12 +1935,12 @@ export const useTransactionsStore = defineStore('transactions', () => {
         });
     }
 
-    function getTransactionPictureUrl(pictureInfo?: TransactionPictureInfoBasicResponse | null, disableBrowserCache?: boolean | string): string | undefined {
+    function getTransactionPictureUrl(pictureInfo?: TransactionPictureInfoBasicResponse | null): string | undefined {
         if (!pictureInfo || !pictureInfo.originalUrl) {
             return undefined;
         }
 
-        return services.getTransactionPictureUrlWithToken(pictureInfo.originalUrl, disableBrowserCache);
+        return pictureInfo.originalUrl;
     }
 
     function collapseMonthInTransactionList({ monthList, collapse }: { monthList: TransactionMonthList, collapse: boolean }): void {
@@ -1897,6 +1987,7 @@ export const useTransactionsStore = defineStore('transactions', () => {
         getTransaction,
         saveTransaction,
         adjustAccountBalance,
+        batchCreateTransactions,
         batchUpdateTransactionCategories,
         batchUpdateTransactionAccounts,
         batchAddTagsToTransaction,

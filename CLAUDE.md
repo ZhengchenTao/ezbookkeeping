@@ -19,7 +19,7 @@ github.com/mayswind/ezbookkeeping       （上游）
 git.zhengchentao.win/mirror/ezbookkeeping   （只读镜像）
         │  CI workflow 拉过来
         ▼
-git.zhengchentao.win/dev/ezbookkeeping     （origin，本地唯一 remote）
+git.zhengchentao.win/zhengchen.tao/ezbookkeeping     （origin，本地唯一 remote）
 ```
 
 本地 `git remote -v` 只有 origin 一项，**没有手工配 upstream**。上游同步通过 custom 分支上的 workflow 在服务端完成，不是本地操作。
@@ -30,7 +30,7 @@ git.zhengchentao.win/dev/ezbookkeeping     （origin，本地唯一 remote）
 
 | 分支 | 职责 | force push? |
 |---|---|---|
-| `main` | **锚定上游 release tag**（当前 v2.1.1，commit `3dcc316e`）。被 `.gitea/workflows/sync-upstream.yml` `git reset --hard <tag>` 覆写。**别在 main 上做任何改动** | merge 模型下 main 是 custom 的祖先；追新 tag 一般是纯 fast-forward，但**上游重写过历史时会分叉**，那就得按 workflow 的 `reset --hard` + `--force-with-lease` 语义强推（2026-10-26 v2.1.1 即如此） |
+| `main` | **锚定上游 release tag**（当前 v2.2.0，commit `056a1ea2`）。被 `.gitea/workflows/sync-upstream.yml` `git reset --hard <tag>` 覆写。**别在 main 上做任何改动** | merge 模型下 main 是 custom 的祖先；追新 tag 一般是纯 fast-forward，但**上游重写过历史时会分叉**，那就得按 workflow 的 `reset --hard` + `--force-with-lease` 语义强推（2026-10-26 v2.1.1 即如此） |
 | `custom` | **所有个人改动 + workflow 文件都在这**：信用额度功能、UI 调整、个人需求清单、`.gitea/workflows/*.yml` 等。具体改动清单见 [`FORK.md`](FORK.md)。日常开发分支，**default branch** | **否**（2026-07-22 起 merge 模型，历史 append-only，普通 push） |
 
 ⚠️ **default branch 是 `custom`**。`git clone` 默认 checkout custom，直接是开发分支。
@@ -99,7 +99,7 @@ git.zhengchentao.win/dev/ezbookkeeping     （origin，本地唯一 remote）
 - **workflow 文件改动直接在 custom 上做**（2026-05-02 起，不再是 ci 分支）
 - **不要 force-push custom**（merge 模型下历史 append-only；旧文档/记忆里"force-with-lease 是常规操作"已过时）
 - **main 例外**：同步上游时 main 归 `sync-upstream.yml` 强推重置；本地推进 main 用 `git push --force-with-lease=refs/heads/main:<旧SHA>`，先确认 `custom` 已包含目标 tag
-- 看 fork 全部 delta 用 `git diff origin/main custom`（main = 当前 release tag，2026-10-26 起为 v2.1.1）
+- 看 fork 全部 delta 用 `git diff origin/main custom`（main = 当前同步的上游 release tag）
 - 如果发现本地配了 upstream remote，那是历史遗留，不要依赖；以 origin/main 为准
 - `.claude/` 在 `.gitignore` 里（个人本地配置不入库），但 `CLAUDE.md` 本身入库
 

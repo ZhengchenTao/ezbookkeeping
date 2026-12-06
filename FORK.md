@@ -237,3 +237,9 @@
 - 仍为 fork delta 的：#2 账户信息卡（`src/views/*/transactions/ListPage.vue`）、#3 调整余额（`pkg/services/transactions.go`、`pkg/models/transaction.go`、`src/stores/transaction.ts`）、#4 记账页余额（`src/views/*/transactions/EditPage.vue`、`.../list/dialogs/EditDialog.vue`）、#6 小键盘布局（`src/components/mobile/NumberPadSheet.vue`）、#7 详情编辑/删除、#9 分类默认展开（`TreeViewSelectionSheet.vue`）、#10 动画加速（`src/styles/mobile/override/_framework7.scss`）、#13 cron 锁（`pkg/cron/cron_job.go`）、#14 CNY 默认币种（`pkg/services/users.go`）、#15 免密敏感操作（`pkg/api/tokens.go`、`pkg/api/data_managements.go`、`PasswordInputSheet.vue` 等）。
 - 合并后验证与遗留：Go 测试 / `go vet` / `vue-tsc` / 38,606 项前端测试 / 生产 build 通过；全目录 ESLint 因本机内存不足未跑完（改动文件级通过），`npm audit` 8 项漏洞未处理。
 - 2026-11-25 前端依赖更新：Vite 8.2.6、Vitest 5.0.5、DOMPurify 3.4.18，保留锁文件的 Linux 原生包 libc 约束。全新安装、类型检查、38,606 项前端测试和生产构建通过。同次审计未标记这三项，其他依赖仍有 23 项待评估。
+
+## 附：上游 v2.2.0 同步
+
+- 将上游正式标签 v2.2.0（`056a1ea2`）合入 `custom`。保留账户信息卡、余额调整和 OIDC 免密码确认定制，并采用上游批量新增、交易附件标记和新版反馈组件。
+- 依赖锁文件以上游版本为基础。Vite 更新到 8.3.5，Vitest 为 5.0.5，继续将 DOMPurify 锁定到 3.4.18。
+- 升级时应用自动创建导入预设表。v2.2.0 仍支持旧格式 API／MCP 令牌，上游预告 v2.3.0 将移除该兼容。

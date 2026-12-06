@@ -1,5 +1,5 @@
 <template>
-    <v-dialog width="1000" :persistent="isAccountModified" v-model="showState">
+    <v-dialog width="1000" :persistent="loading || submitting || isAccountModified" v-model="showState">
         <two-column-dialog-layout :disabled="loading || submitting" :loading="loading"
                                   :title="tt(title)" :cancel-button-title="tt('Cancel')"
                                   @cancel="cancel">
@@ -212,12 +212,10 @@
     </v-dialog>
 
     <confirm-dialog ref="confirmDialog"/>
-    <snack-bar ref="snackbar" />
 </template>
 
 <script setup lang="ts">
 import ConfirmDialog from '@/components/desktop/ConfirmDialog.vue';
-import SnackBar from '@/components/desktop/SnackBar.vue';
 
 import { ref, computed, useTemplateRef, watch } from 'vue';
 
@@ -227,6 +225,7 @@ import { useAccountEditPageBase } from '@/views/base/accounts/AccountEditPageBas
 import { useUserStore } from '@/stores/user.ts';
 import { useAccountsStore } from '@/stores/account.ts';
 import { useTransactionsStore } from '@/stores/transaction.ts';
+import { useDesktopPageStore } from '@/stores/desktopPage.ts';
 
 import { KnownErrorCode } from '@/consts/api.ts';
 
@@ -252,7 +251,6 @@ interface AccountEditResponse {
 }
 
 type ConfirmDialogType = InstanceType<typeof ConfirmDialog>;
-type SnackBarType = InstanceType<typeof SnackBar>;
 
 const { tt } = useI18n();
 const {
@@ -284,9 +282,9 @@ const {
 const userStore = useUserStore();
 const accountsStore = useAccountsStore();
 const transactionsStore = useTransactionsStore();
+const desktopPageStore = useDesktopPageStore();
 
 const confirmDialog = useTemplateRef<ConfirmDialogType>('confirmDialog');
-const snackbar = useTemplateRef<SnackBarType>('snackbar');
 
 let resolveFunc: ((value: AccountEditResponse) => void) | null = null;
 let rejectFunc: ((reason?: unknown) => void) | null = null;
@@ -405,7 +403,7 @@ async function save(): Promise<void> {
     const problemMessage = inputEmptyProblemMessage.value;
 
     if (problemMessage) {
-        snackbar.value?.showMessage(problemMessage);
+        desktopPageStore.addToast(problemMessage);
         return;
     }
 
@@ -429,7 +427,7 @@ async function save(): Promise<void> {
                     originalBalances.value.set(acc.id, acc.numericBalance);
                 } catch (error: unknown) {
                     submitting.value = false;
-                    snackbar.value?.showError(error as { message: string });
+                    desktopPageStore.addErrorToast(error as { message: string });
                     return;
                 }
             }
@@ -462,7 +460,7 @@ async function save(): Promise<void> {
         }
 
         if (!error.processed) {
-            snackbar.value?.showError(error);
+            desktopPageStore.addErrorToast(error);
         }
     });
 }
@@ -487,7 +485,7 @@ function cancel(): void {
 }
 
 function onShowDateTimeError(error: string): void {
-    snackbar.value?.showError(error);
+    desktopPageStore.addErrorToast(error);
 }
 
 watch(() => account.value.type, (newValue) => {
