@@ -5,13 +5,6 @@
                                   @cancel="cancel">
             <template #after-title>
                 <v-btn density="compact" color="default" variant="text" class="ms-2" :icon="true"
-                       :aria-label="tt('Edit')" :disabled="loading || submitting || recognizing"
-                       v-if="mode === TransactionEditPageMode.View && originalTransactionEditable"
-                       @click="edit">
-                    <v-icon :icon="mdiPencilOutline" size="22"/>
-                    <v-tooltip activator="parent">{{ tt('Edit') }}</v-tooltip>
-                </v-btn>
-                <v-btn density="compact" color="default" variant="text" class="ms-2" :icon="true"
                        :aria-label="tt('AI Clipboard Text Recognition')" :disabled="loading || submitting || recognizing"
                        v-if="mode !== TransactionEditPageMode.View && type === TransactionEditPageType.Transaction && activeTab === 'basicInfo' && isTransactionFromAITextRecognitionEnabled()"
                        @click="recognizeFromClipboard">
@@ -118,7 +111,7 @@
                                     />
                                 </v-col>
                                 <v-col cols="12" :md="transaction.type === TransactionType.Transfer ? 6 : 12">
-                                    <amount-input class="transaction-edit-amount font-weight-bold"
+                                    <amount-input ref="sourceAmountInput" class="transaction-edit-amount font-weight-bold"
                                                   :color="sourceAmountColor"
                                                   :currency="sourceAccountCurrency"
                                                   :show-currency="true"
@@ -129,10 +122,11 @@
                                                   :label="sourceAmountTitle"
                                                   :placeholder="tt(sourceAmountName)"
                                                   :enable-formula="mode !== TransactionEditPageMode.View"
+                                                  :inline-formula="type === TransactionEditPageType.Transaction && mode !== TransactionEditPageMode.View"
                                                   v-model="transaction.sourceAmount"/>
                                 </v-col>
                                 <v-col cols="12" :md="6" v-if="transaction.type === TransactionType.Transfer">
-                                    <amount-input class="transaction-edit-amount font-weight-bold" color="primary"
+                                    <amount-input ref="destinationAmountInput" class="transaction-edit-amount font-weight-bold" color="primary"
                                                   :currency="destinationAccountCurrency"
                                                   :show-currency="true"
                                                   :readonly="mode === TransactionEditPageMode.View"
@@ -142,6 +136,7 @@
                                                   :label="transferInAmountTitle"
                                                   :placeholder="tt('Transfer In Amount')"
                                                   :enable-formula="mode !== TransactionEditPageMode.View"
+                                                  :inline-formula="type === TransactionEditPageType.Transaction && mode !== TransactionEditPageMode.View"
                                                   v-model="transaction.destinationAmount"/>
                                 </v-col>
                                 <v-col cols="12" md="12" v-if="transaction.type === TransactionType.Expense">
@@ -389,7 +384,7 @@
                             <v-col :key="picIdx" cols="6" md="3" v-for="(pictureInfo, picIdx) in transaction.pictures">
                                 <v-avatar rounded="lg" variant="tonal" size="160"
                                           class="cursor-pointer transaction-picture"
-                                          color="rgba(0,0,0,0)" @click="viewOrRemovePicture(pictureInfo)">
+                                          color="rgba(0,0,0,0)" @click="viewPicture(pictureInfo)">
                                     <v-img :src="getTransactionPictureUrl(pictureInfo)">
                                         <template #placeholder>
                                             <div class="d-flex align-center justify-center bg-light-primary">
@@ -403,10 +398,14 @@
                                         </template>
                                     </v-img>
                                     <div class="picture-control-icon" :class="{ 'show-control-icon': pictureInfo.pictureId === removingPictureId }">
-                                        <v-icon size="64" :icon="mdiTrashCanOutline" :aria-label="tt('Remove Picture')" v-if="(mode === TransactionEditPageMode.Add || mode === TransactionEditPageMode.Edit) && pictureInfo.pictureId !== removingPictureId"/>
-                                        <v-progress-circular color="grey-500" indeterminate size="48" v-if="(mode === TransactionEditPageMode.Add || mode === TransactionEditPageMode.Edit) && pictureInfo.pictureId === removingPictureId"></v-progress-circular>
-                                        <v-icon size="64" :icon="mdiFullscreen" :aria-label="tt('View')" v-if="mode !== TransactionEditPageMode.Add && mode !== TransactionEditPageMode.Edit"/>
+                                        <v-progress-circular color="grey-500" indeterminate size="48" v-if="pictureInfo.pictureId === removingPictureId"/>
+                                        <v-icon size="64" :icon="mdiFullscreen" :aria-label="tt('View')" v-else/>
                                     </div>
+                                    <v-btn class="transaction-picture-remove" size="small" color="error" variant="flat"
+                                           :icon="mdiTrashCanOutline" :aria-label="tt('Remove Picture')"
+                                           :disabled="submitting || uploadingPicture || !!removingPictureId"
+                                           v-if="mode !== TransactionEditPageMode.View"
+                                           @click.stop="removePicture(pictureInfo)" />
                                 </v-avatar>
                             </v-col>
                             <v-col cols="6" md="3" v-if="canAddTransactionPicture">
@@ -426,7 +425,7 @@
 
             <template #footer>
                 <v-btn color="error" variant="tonal" :disabled="loading || submitting || recognizing"
-                       v-if="mode === TransactionEditPageMode.View && originalTransactionEditable" @click="remove">
+                       v-if="mode === TransactionEditPageMode.Edit && originalTransactionEditable" @click="remove">
                     {{ tt('Delete') }}
                     <v-progress-circular indeterminate size="22" class="ms-2" v-if="submitting"></v-progress-circular>
                 </v-btn>
@@ -456,8 +455,7 @@
                         </div>
                     </template>
                 </v-tooltip>
-                <v-btn-group variant="tonal" density="comfortable"
-                             v-if="mode === TransactionEditPageMode.View && transaction.type !== TransactionType.ModifyBalance">
+                <v-btn-group variant="tonal" density="comfortable" v-if="canDuplicate">
                     <v-btn :disabled="loading || submitting || recognizing"
                            @click="duplicate(false, false)">{{ tt('Duplicate') }}</v-btn>
                     <v-btn density="compact" :aria-label="tt('More')" :disabled="loading || submitting || recognizing" :icon="true">
@@ -468,10 +466,10 @@
                                              @click="duplicate(true, false)"></v-list-item>
                                 <v-list-item :title="tt('Duplicate (With Geographic Location)')"
                                              @click="duplicate(false, true)"
-                                             v-if="transaction.geoLocation"></v-list-item>
+                                             v-if="initTransaction?.geoLocation"></v-list-item>
                                 <v-list-item :title="tt('Duplicate (With Time and Geographic Location)')"
                                              @click="duplicate(true, true)"
-                                             v-if="transaction.geoLocation"></v-list-item>
+                                             v-if="initTransaction?.geoLocation"></v-list-item>
                             </v-list>
                         </v-menu>
                     </v-btn>
@@ -507,6 +505,7 @@
 
 <script setup lang="ts">
 import MapView from '@/components/common/MapView.vue';
+import AmountInput from '@/components/desktop/AmountInput.vue';
 import ConfirmDialog from '@/components/desktop/ConfirmDialog.vue';
 
 import { ref, computed, useTemplateRef, watch, nextTick } from 'vue';
@@ -569,7 +568,6 @@ import logger from '@/lib/logger.ts';
 import {
     mdiMagicStaff,
     mdiDotsVertical,
-    mdiPencilOutline,
     mdiEyeOffOutline,
     mdiEyeOutline,
     mdiSwapHorizontal,
@@ -672,6 +670,8 @@ const desktopPageStore = useDesktopPageStore();
 const map = useTemplateRef<MapViewType>('map');
 const confirmDialog = useTemplateRef<ConfirmDialogType>('confirmDialog');
 const pictureInput = useTemplateRef<HTMLInputElement>('pictureInput');
+const sourceAmountInput = useTemplateRef<InstanceType<typeof AmountInput>>('sourceAmountInput');
+const destinationAmountInput = useTemplateRef<InstanceType<typeof AmountInput>>('destinationAmountInput');
 
 let resolveFunc: ((response?: TransactionEditResponse) => void) | null = null;
 let rejectFunc: ((reason?: unknown) => void) | null = null;
@@ -727,7 +727,16 @@ const sourceAmountColor = computed<string | undefined>(() => {
     return undefined;
 });
 
+const canDuplicate = computed<boolean>(() => {
+    return props.type === TransactionEditPageType.Transaction && mode.value !== TransactionEditPageMode.Add
+        && !!initTransaction.value && initTransaction.value.type !== TransactionType.ModifyBalance;
+});
+
 const isTransactionModified = computed<boolean>(() => {
+    if (sourceAmountInput.value?.hasInlineFormula || destinationAmountInput.value?.hasInlineFormula) {
+        return true;
+    }
+
     if (mode.value === TransactionEditPageMode.Add) {
         if (props.type === TransactionEditPageType.Transaction) {
             return transactionsStore.isTransactionDraftModified(transaction.value, initOptions.value?.amount, initOptions.value?.categoryId, initOptions.value?.accountId, initOptions.value?.tagIds, firstVisibleAccountId.value);
@@ -752,6 +761,7 @@ const isTransactionModified = computed<boolean>(() => {
 });
 
 function open(options: TransactionEditOptions): Promise<TransactionEditResponse | undefined> {
+    resetAmountFormulas();
     addByTemplateId.value = null;
     duplicateFromId.value = null;
     showState.value = true;
@@ -846,7 +856,7 @@ function open(options: TransactionEditOptions): Promise<TransactionEditResponse 
         clientSessionId.value = generateRandomUUID();
     }
 
-    Promise.all(promises).then(function (responses) {
+    Promise.all(promises).then(async function (responses) {
         if (editId.value && !responses[3]) {
             if (rejectFunc) {
                 if (props.type === TransactionEditPageType.Transaction) {
@@ -864,6 +874,12 @@ function open(options: TransactionEditOptions): Promise<TransactionEditResponse 
             setTransactionModel(transaction, options, true);
             initTransaction.value = Transaction.of(transaction);
             originalTransactionEditable.value = transaction.editable;
+
+            if (transaction.editable) {
+                // Settle the loaded amounts before the edit-mode transfer watchers run.
+                await nextTick();
+                mode.value = TransactionEditPageMode.Edit;
+            }
         } else if (props.type === TransactionEditPageType.Template && options && options.id && responses[3] && responses[3] instanceof TransactionTemplate) {
             const template: TransactionTemplate = responses[3];
             setTransactionModel(template, options, false);
@@ -918,7 +934,16 @@ function open(options: TransactionEditOptions): Promise<TransactionEditResponse 
     });
 }
 
-function save(afterAction: AfterSaveAction): void {
+function resetAmountFormulas(): void {
+    sourceAmountInput.value?.resetInlineFormula();
+    destinationAmountInput.value?.resetInlineFormula();
+}
+
+async function save(afterAction: AfterSaveAction): Promise<void> {
+    if (loading.value || submitting.value || recognizing.value || mode.value === TransactionEditPageMode.View) {
+        return;
+    }
+
     const problemMessage = inputEmptyProblemMessage.value;
 
     if (problemMessage) {
@@ -926,7 +951,28 @@ function save(afterAction: AfterSaveAction): void {
         return;
     }
 
-    if (props.type === TransactionEditPageType.Transaction && (mode.value === TransactionEditPageMode.Add || mode.value === TransactionEditPageMode.Edit)) {
+    if (props.type === TransactionEditPageType.Transaction) {
+        const source = sourceAmountInput.value;
+        const destination = destinationAmountInput.value;
+        const sourceAmount = source?.readInlineFormula();
+        const destinationAmount = destination?.readInlineFormula();
+
+        if (sourceAmount === null || destinationAmount === null) {
+            activeTab.value = 'basicInfo';
+            return;
+        }
+
+        if (sourceAmount !== undefined) {
+            source?.applyInlineFormula(sourceAmount);
+            // Let the source amount update the automatically calculated transfer amount first.
+            await nextTick();
+        }
+
+        if (destinationAmount !== undefined) {
+            destination?.applyInlineFormula(destinationAmount);
+            await nextTick();
+        }
+
         const doSubmit = function () {
             submitting.value = true;
 
@@ -996,7 +1042,7 @@ function save(afterAction: AfterSaveAction): void {
         } else {
             doSubmit();
         }
-    } else if (props.type === TransactionEditPageType.Template && (mode.value === TransactionEditPageMode.Add || mode.value === TransactionEditPageMode.Edit)) {
+    } else if (props.type === TransactionEditPageType.Template) {
         submitting.value = true;
 
         transactionTemplatesStore.saveTemplateContent({
@@ -1074,10 +1120,12 @@ function recognizeFromClipboard(): void {
 }
 
 function duplicate(withTime?: boolean, withGeoLocation?: boolean): void {
-    if (props.type !== TransactionEditPageType.Transaction || mode.value !== TransactionEditPageMode.View) {
+    if (!canDuplicate.value || !initTransaction.value) {
         return;
     }
 
+    resetAmountFormulas();
+    transaction.value = Transaction.of(initTransaction.value);
     editId.value = null;
     duplicateFromId.value = transaction.value.id;
     clientSessionId.value = generateRandomUUID();
@@ -1099,16 +1147,10 @@ function duplicate(withTime?: boolean, withGeoLocation?: boolean): void {
     mode.value = TransactionEditPageMode.Add;
 }
 
-function edit(): void {
-    if (props.type !== TransactionEditPageType.Transaction || mode.value !== TransactionEditPageMode.View) {
-        return;
-    }
-
-    mode.value = TransactionEditPageMode.Edit;
-}
-
 function remove(): void {
-    if (props.type !== TransactionEditPageType.Transaction || mode.value !== TransactionEditPageMode.View) {
+    const originalTransaction = initTransaction.value;
+
+    if (!originalTransactionEditable.value || !originalTransaction || mode.value !== TransactionEditPageMode.Edit) {
         return;
     }
 
@@ -1116,7 +1158,7 @@ function remove(): void {
         submitting.value = true;
 
         transactionsStore.deleteTransaction({
-            transaction: transaction.value as Transaction,
+            transaction: originalTransaction,
             defaultCurrency: defaultCurrency.value
         }).then(() => {
             if (resolveFunc) {
@@ -1260,12 +1302,11 @@ function uploadPicture(file: File): void {
     });
 }
 
-function viewOrRemovePicture(pictureInfo: TransactionPictureInfoBasicResponse): void {
-    if (mode.value !== TransactionEditPageMode.Add && mode.value !== TransactionEditPageMode.Edit) {
-        window.open(getTransactionPictureUrl(pictureInfo), '_blank');
-        return;
-    }
+function viewPicture(pictureInfo: TransactionPictureInfoBasicResponse): void {
+    window.open(getTransactionPictureUrl(pictureInfo), '_blank', 'noopener');
+}
 
+function removePicture(pictureInfo: TransactionPictureInfoBasicResponse): void {
     confirmDialog.value?.open('Are you sure you want to remove this transaction picture?').then(() => {
         removingPictureId.value = pictureInfo.pictureId;
         submitting.value = true;
@@ -1314,6 +1355,12 @@ function onUploadPicture(event: Event): void {
 function onShowDateTimeError(error: string): void {
     desktopPageStore.addErrorToast(error);
 }
+
+watch(showState, (isOpen) => {
+    if (!isOpen) {
+        resetAmountFormulas();
+    }
+});
 
 watch(activeTab, (newValue) => {
     if (newValue === 'map') {
@@ -1387,6 +1434,13 @@ defineExpose({
     align-items: center;
     justify-content: center;
     vertical-align: middle;
+}
+
+.transaction-picture .transaction-picture-remove {
+    position: absolute;
+    z-index: 1;
+    inset-block-start: 0.5rem;
+    inset-inline-end: 0.5rem;
 }
 
 .transaction-picture:hover .transaction-picture-placeholder {

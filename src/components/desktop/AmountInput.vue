@@ -1,22 +1,31 @@
 <template>
-    <v-text-field type="text" class="amount-input text-field-with-colored-label" autocomplete="off"
+    <v-text-field :type="hide ? 'password' : 'text'" class="amount-input text-field-with-colored-label" autocomplete="off"
                   :class="extraClass" :color="color" :base-color="color"
                   :density="density" :variant="variant" :autofocus="autofocus"
                   :readonly="!!readonly" :disabled="!!disabled"
                   :label="label" :placeholder="placeholder"
                   :persistent-placeholder="!!persistentPlaceholder"
-                  :rules="enableRules ? rules : []" v-model="currentValue" v-if="!hide && !formulaMode"
-                  @keydown="onKeyUpDown" @keyup="onKeyUpDown" @paste="onPaste" @click="onClick">
+                  :rules="enableRules && !hasInlineFormula ? rules : []"
+                  :error-messages="inlineFormulaError ? tt(inlineFormulaError) : undefined"
+                  v-model="inputValue" v-if="(!hide && !formulaMode) || (hide && inlineFormulaEnabled)"
+                  @keydown="onInputKey" @keyup="onInputKey" @paste="onInputPaste" @click="onClick">
         <template #prepend-inner v-if="currency && prependText">
             <div>{{ prependText }}</div>
         </template>
         <template #append-inner>
             <div class="text-no-wrap" v-if="currency && appendText">{{ appendText }}</div>
-            <v-tooltip :text="tt('Enter formula mode')">
+            <v-tooltip :text="tt('Enter formula mode')" v-if="enableFormula && !inlineFormulaEnabled">
                 <template v-slot:activator="{ props }">
                     <v-icon class="ms-2" :aria-label="tt('Enter formula mode')" :icon="mdiCalculatorVariantOutline"
                             @keydown.enter="enterFormulaMode" @keydown.space="enterFormulaMode" @click="enterFormulaMode"
-                            v-bind="props" v-if="enableFormula && !formulaMode"></v-icon>
+                            v-bind="props"></v-icon>
+                </template>
+            </v-tooltip>
+            <v-tooltip :text="tt('Calculate formula result')" v-if="hasInlineFormula">
+                <template v-slot:activator="{ props }">
+                    <v-btn class="ms-2" color="primary" density="compact" variant="text"
+                           :aria-label="tt('Calculate formula result')" :icon="mdiCheck"
+                           :disabled="disabled || readonly" v-bind="props" @click="calculateInlineFormula" />
                 </template>
             </v-tooltip>
         </template>
@@ -56,7 +65,7 @@
                   :readonly="!!readonly" :disabled="!!disabled"
                   :label="label" :placeholder="placeholder"
                   :persistent-placeholder="!!persistentPlaceholder"
-                  :rules="enableRules ? rules : []" v-model="currentValue" v-if="hide"
+                  :rules="enableRules ? rules : []" v-model="currentValue" v-if="hide && !inlineFormulaEnabled"
                   @keydown="onKeyUpDown" @keyup="onKeyUpDown" @paste="onPaste" @click="onClick">
         <template #prepend-inner v-if="currency && prependText">
             <div>{{ prependText }}</div>
@@ -108,6 +117,7 @@ interface DesktopAmountInputProps extends CommonNumberInputProps {
     hide?: boolean;
     enableRules?: boolean;
     enableFormula?: boolean;
+    inlineFormula?: boolean;
     flipNegative?: boolean;
 }
 
@@ -118,6 +128,7 @@ const {
     tt,
     getCurrentNumeralSystemType,
     getCurrentDecimalSeparator,
+    getCurrentDigitGroupingSymbol,
     parseAmountFromLocalizedNumerals,
     formatAmountToLocalizedNumeralsWithoutDigitGrouping,
     getAmountPrependAndAppendText
@@ -154,8 +165,25 @@ const rules = [
 
 const currentFormula = ref<string>('');
 const formulaMode = ref<boolean>(false);
+const inlineFormulaDraft = ref<string | null>(null);
+const inlineFormulaError = ref<string | null>(null);
 
 const numeralSystem = computed<NumeralSystem>(() => getCurrentNumeralSystemType());
+const inlineFormulaEnabled = computed<boolean>(() => !!props.enableFormula && !!props.inlineFormula);
+const hasInlineFormula = computed<boolean>(() => inlineFormulaEnabled.value && inlineFormulaDraft.value !== null);
+const inputValue = computed<string>({
+    get: () => hasInlineFormula.value ? inlineFormulaDraft.value ?? '' : currentValue.value,
+    set: (value) => {
+        if (inlineFormulaEnabled.value && !isPlainAmount(value)) {
+            inlineFormulaDraft.value = value;
+            inlineFormulaError.value = null;
+            return;
+        }
+
+        resetInlineFormula();
+        currentValue.value = value;
+    }
+});
 
 const prependText = computed<string | undefined>(() => {
     if (!props.currency || !props.showCurrency) {
@@ -247,8 +275,122 @@ function exitFormulaMode(): void {
     currentFormula.value = '';
 }
 
+function isPlainAmount(value: string): boolean {
+    const decimalSeparator = getCurrentDecimalSeparator();
+    const signed = value.startsWith('-') ? value.slice(1) : value;
+    const normalized = numeralSystem.value.replaceLocalizedDigitsToWesternArabicDigits(signed);
+    const parts = normalized.split(decimalSeparator);
+
+    return parts.length <= 2 && parts.every(part => /^\d*$/.test(part));
+}
+
+function onInputKey(event: KeyboardEvent): void {
+    if (!inlineFormulaEnabled.value) {
+        onKeyUpDown(event);
+        return;
+    }
+
+    if (event.isComposing || props.disabled || props.readonly) {
+        return;
+    }
+
+    if (event.key === 'Enter') {
+        event.preventDefault();
+        event.stopPropagation();
+
+        if (event.type === 'keyup') {
+            calculateInlineFormula();
+        }
+    } else if (!hasInlineFormula.value && (NumeralSystem.WesternArabicNumerals.isDigit(event.key)
+        || numeralSystem.value.isDigit(event.key) || event.key === getCurrentDecimalSeparator())) {
+        onKeyUpDown(event);
+    }
+}
+
+function onInputPaste(event: ClipboardEvent): void {
+    if (!inlineFormulaEnabled.value || props.readonly || props.disabled) {
+        onPaste(event);
+        return;
+    }
+
+    const text = event.clipboardData?.getData('Text');
+    const input = event.target;
+
+    if (!text || !(input instanceof HTMLInputElement)) {
+        return;
+    }
+
+    const withPaste = input.value.slice(0, input.selectionStart ?? 0) + text.trim() + input.value.slice(input.selectionEnd ?? 0);
+    const groupingSymbol = getCurrentDigitGroupingSymbol();
+    const ungrouped = groupingSymbol ? replaceAll(withPaste, groupingSymbol, '') : withPaste;
+
+    if (!hasInlineFormula.value && isPlainAmount(ungrouped)) {
+        onPaste(event);
+    }
+}
+
+function readInlineFormula(): number | null | undefined {
+    if (!hasInlineFormula.value || inlineFormulaDraft.value === null) {
+        return;
+    }
+
+    const decimalSeparator = getCurrentDecimalSeparator();
+    let formula = inlineFormulaDraft.value.trim();
+    inlineFormulaError.value = null;
+
+    if (decimalSeparator !== DecimalSeparator.Dot.symbol) {
+        if (formula.includes(DecimalSeparator.Dot.symbol)) {
+            inlineFormulaError.value = 'Formula is invalid';
+            return null;
+        }
+
+        formula = replaceAll(formula, decimalSeparator, DecimalSeparator.Dot.symbol);
+    }
+
+    formula = numeralSystem.value.replaceLocalizedDigitsToWesternArabicDigits(formula);
+    formula = formula.replaceAll('×', '*').replaceAll('÷', '/').replaceAll('−', '-');
+
+    try {
+        const amount = evaluateExpressionToAmount(formula)?.toSafeIntegerNumber();
+
+        if (isNumber(amount)) {
+            return amount;
+        }
+    } catch (error) {
+        if (error instanceof Error && error.message === 'Numeric Overflow') {
+            inlineFormulaError.value = 'Numeric Overflow';
+            return null;
+        }
+    }
+
+    inlineFormulaError.value = 'Formula is invalid';
+    return null;
+}
+
+function applyInlineFormula(amount: number): void {
+    const formattedAmount = getFormattedValue(amount);
+    currentValue.value = formattedAmount;
+    resetInlineFormula();
+
+    const displayedAmount = parseAmountFromLocalizedNumerals(formattedAmount);
+    emit('update:modelValue', props.flipNegative ? -displayedAmount : displayedAmount);
+}
+
+function resetInlineFormula(): void {
+    inlineFormulaDraft.value = null;
+    inlineFormulaError.value = null;
+}
+
+function calculateInlineFormula(): void {
+    const amount = readInlineFormula();
+
+    if (isNumber(amount)) {
+        applyInlineFormula(amount);
+    }
+}
+
 function onClick(e: MouseEvent): void {
-    if (!props.disabled && !props.readonly && props.modelValue === 0 && e.target instanceof HTMLInputElement) {
+    if (!props.disabled && !props.readonly && !hasInlineFormula.value && props.modelValue === 0 && e.target instanceof HTMLInputElement) {
         const input = e.target as HTMLInputElement;
 
         if ((!input?.selectionStart && !input?.selectionEnd) || input?.selectionStart === input?.selectionEnd) {
@@ -379,6 +521,13 @@ watch(currentValue, (newValue) => {
 
         emit('update:modelValue', value);
     }
+});
+
+defineExpose({
+    hasInlineFormula,
+    readInlineFormula,
+    applyInlineFormula,
+    resetInlineFormula
 });
 </script>
 

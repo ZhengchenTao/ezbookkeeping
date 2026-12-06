@@ -28,16 +28,6 @@
                     v-model="queryType"
                 />
             </div>
-            <div class="my-2" v-if="pageType === TransactionListPageType.List.type || pageType === TransactionListPageType.Gallery.type">
-                <span class="mx-3 text-body-medium">{{ tt('Transactions Per Page') }}</span>
-                <v-select class="mt-1" density="compact"
-                          item-title="name"
-                          item-value="value"
-                          :disabled="loading"
-                          :items="allPageCounts"
-                          v-model="countPerPage"
-                />
-            </div>
             <li class="nav-link" :key="idx" v-for="(recentDateRange, idx) in recentMonthDateRanges">
                 <a class="d-flex align-center cursor-pointer my-1"
                    :class="{ 'router-link-active router-link-exact-active': recentDateRangeIndex === idx, 'disabled': loading }"
@@ -686,7 +676,15 @@
                             </div>
                         </v-card-text>
 
-                        <div class="mt-2 mb-4" v-if="pageType === TransactionListPageType.List.type || pageType === TransactionListPageType.Gallery.type">
+                        <div class="d-flex flex-wrap align-center justify-center ga-3 mt-2 mb-4 px-4"
+                             v-if="pageType === TransactionListPageType.List.type || pageType === TransactionListPageType.Gallery.type">
+                            <v-select class="flex-grow-0" density="compact" variant="outlined" width="200" hide-details
+                                      item-title="name"
+                                      item-value="value"
+                                      :label="tt('Transactions Per Page')"
+                                      :disabled="loading"
+                                      :items="allPageCounts"
+                                      v-model="countPerPage"/>
                             <pagination-buttons density="comfortable"
                                                 :totalPageCount="totalPageCount" :disabled="loading"
                                                 v-model="paginationCurrentPage"></pagination-buttons>
@@ -958,7 +956,6 @@ const importDialog = useTemplateRef<ImportDialogType>('importDialog');
 
 const activeTab = ref<string>('transactionPage');
 const currentPage = ref<number>(1);
-const temporaryCountPerPage = ref<number | null>(null);
 const totalCount = ref<number>(1);
 const searchKeyword = ref<string>('');
 const currentAmountFilterType = ref<string>('');
@@ -1127,21 +1124,14 @@ const queryAllSelectedFilterTagIds = computed<string>(() => {
 });
 
 const countPerPage = computed<number>({
-    get: () => {
-        if (temporaryCountPerPage.value) {
-            return temporaryCountPerPage.value;
-        }
-
-        return settingsStore.appSettings.itemsCountInTransactionListPage;
-    },
+    get: () => settingsStore.appSettings.itemsCountInTransactionListPage,
     set: (value) => {
-        const newTotalPageCount = Math.ceil(totalCount.value / value);
-
-        if (currentPage.value > newTotalPageCount) {
-            currentPage.value = newTotalPageCount;
+        if (value === countPerPage.value) {
+            return;
         }
 
-        temporaryCountPerPage.value = value;
+        settingsStore.setItemsCountInTransactionListPage(value);
+        currentPage.value = Math.min(currentPage.value, totalPageCount.value);
 
         if (!queryMonthlyData.value) {
             reload(false, false);
@@ -1149,7 +1139,7 @@ const countPerPage = computed<number>({
     }
 });
 
-const totalPageCount = computed<number>(() => Math.ceil(totalCount.value / countPerPage.value));
+const totalPageCount = computed<number>(() => Math.max(1, Math.ceil(totalCount.value / countPerPage.value)));
 
 const paginationCurrentPage = computed<number>({
     get: () => currentPage.value,

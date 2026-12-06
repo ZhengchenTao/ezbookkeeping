@@ -116,7 +116,7 @@
                     </tr>
                     </thead>
                     <tbody>
-                    <tr :key="index" v-for="(row, index) in rows">
+                    <tr :key="row.key" v-for="(row, index) in rows">
                         <td>
                             <date-time-select density="compact" variant="plain"
                                               :disabled="loading || submitting"
@@ -189,7 +189,8 @@
                             </two-column-select>
                         </td>
                         <td>
-                            <amount-input density="compact" variant="plain"
+                            <amount-input :ref="input => setAmountInput(row.key, input)"
+                                          density="compact" variant="plain"
                                           persistent-placeholder
                                           :color="getAccountColor(row.transaction)"
                                           :currency="getAccountCurrency(row.transaction)"
@@ -198,6 +199,7 @@
                                           :hide="row.transaction.hideAmount"
                                           :placeholder="tt('Amount')"
                                           :enable-formula="true"
+                                          inline-formula
                                           v-model="row.transaction.sourceAmount"/>
                         </td>
                         <td>
@@ -250,9 +252,10 @@
 </template>
 
 <script setup lang="ts">
+import AmountInput from '@/components/desktop/AmountInput.vue';
 import ConfirmDialog from '@/components/desktop/ConfirmDialog.vue';
 
-import { ref, computed, useTemplateRef } from 'vue';
+import { type ComponentPublicInstance, ref, computed, shallowReactive, useTemplateRef } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
 
@@ -290,9 +293,11 @@ import {
 } from '@mdi/js';
 
 interface BatchAddTransactionRow {
+    key: number;
     transaction: Transaction;
 }
 
+type AmountInputType = InstanceType<typeof AmountInput>;
 type ConfirmDialogType = InstanceType<typeof ConfirmDialog>;
 
 const {
@@ -319,6 +324,8 @@ const loading = ref<boolean>(false);
 const submitting = ref<boolean>(false);
 const initOptions = ref<SetTransactionOptions | undefined>(undefined);
 const rows = ref<BatchAddTransactionRow[]>([]);
+const amountInputs = shallowReactive(new Map<number, AmountInputType>());
+let nextRowKey = 0;
 
 const showAccountBalance = computed<boolean>(() => settingsStore.appSettings.showAccountBalance);
 const customAccountCategoryOrder = computed<string>(() => settingsStore.appSettings.accountCategoryOrders);
@@ -346,7 +353,9 @@ const isModified = computed<boolean>(() => {
         return true;
     }
 
-    return transactionsStore.isTransactionDraftModified(rows.value[0]?.transaction, initOptions.value?.amount, initOptions.value?.categoryId, initOptions.value?.accountId, initOptions.value?.tagIds, firstVisibleAccountId.value);
+    const firstRow = rows.value[0];
+    return !!(firstRow && amountInputs.get(firstRow.key)?.hasInlineFormula)
+        || transactionsStore.isTransactionDraftModified(firstRow?.transaction, initOptions.value?.amount, initOptions.value?.categoryId, initOptions.value?.accountId, initOptions.value?.tagIds, firstVisibleAccountId.value);
 });
 
 const allTransactionSameType = computed<boolean>(() => {
@@ -544,6 +553,7 @@ function createNewTransactionModel(): Transaction {
 function addTransactionRow(): void {
     const newTransaction = createNewTransactionModel();
     const newTransactionRow: BatchAddTransactionRow = {
+        key: nextRowKey++,
         transaction: newTransaction
     };
 
@@ -557,6 +567,7 @@ function duplicateTransactionRow(transaction: Transaction, index: number): void 
 
     const newTransaction = Transaction.of(transaction);
     const newTransactionRow: BatchAddTransactionRow = {
+        key: nextRowKey++,
         transaction: newTransaction
     };
 
@@ -571,8 +582,25 @@ function removeTransactionRow(index: number): void {
     rows.value.splice(index, 1);
 }
 
+function setAmountInput(key: number, input: Element | ComponentPublicInstance | null): void {
+    if (input) {
+        amountInputs.set(key, input as AmountInputType);
+    } else {
+        amountInputs.delete(key);
+    }
+}
+
 function submit(): void {
     if (loading.value || submitting.value || !rows.value.length) {
+        return;
+    }
+
+    const formulaResults = rows.value.map(row => {
+        const input = amountInputs.get(row.key);
+        return { input, amount: input?.readInlineFormula() };
+    });
+
+    if (formulaResults.some(result => result.amount === null)) {
         return;
     }
 
@@ -580,6 +608,12 @@ function submit(): void {
         count: formatNumberToLocalizedNumerals(rows.value.length)
     }).then(() => {
         submitting.value = true;
+
+        for (const result of formulaResults) {
+            if (typeof result.amount === 'number') {
+                result.input?.applyInlineFormula(result.amount);
+            }
+        }
 
         const transactions: Transaction[] = [];
 
