@@ -1119,13 +1119,15 @@ function recognizeFromClipboard(): void {
     });
 }
 
-function duplicate(withTime?: boolean, withGeoLocation?: boolean): void {
+async function duplicate(withTime?: boolean, withGeoLocation?: boolean): Promise<void> {
     if (!canDuplicate.value || !initTransaction.value) {
         return;
     }
 
     resetAmountFormulas();
-    transaction.value = Transaction.of(initTransaction.value);
+    // Restore the saved fields with amount recalculation paused, as when opening an existing transaction.
+    mode.value = TransactionEditPageMode.View;
+    setTransactionModel(initTransaction.value, undefined, true);
     editId.value = null;
     duplicateFromId.value = transaction.value.id;
     clientSessionId.value = generateRandomUUID();
@@ -1144,6 +1146,7 @@ function duplicate(withTime?: boolean, withGeoLocation?: boolean): void {
     }
 
     transaction.value.clearPictures();
+    await nextTick();
     mode.value = TransactionEditPageMode.Add;
 }
 
