@@ -840,6 +840,11 @@ func (s *TransactionService) CreateScheduledTransactions(c core.Context, current
 
 // ModifyTransaction saves an existed transaction to database
 func (s *TransactionService) ModifyTransaction(c core.Context, transaction *models.Transaction, changeToTransfer bool, currentTagIdsCount int, addTagIds []int64, removeTagIds []int64, addPictureIds []int64, removePictureIds []int64) error {
+	return s.ModifyTransactionIfCurrent(c, transaction, changeToTransfer, currentTagIdsCount, addTagIds, removeTagIds, addPictureIds, removePictureIds, nil)
+}
+
+// ModifyTransactionIfCurrent checks the optional snapshot inside the update transaction.
+func (s *TransactionService) ModifyTransactionIfCurrent(c core.Context, transaction *models.Transaction, changeToTransfer bool, currentTagIdsCount int, addTagIds []int64, removeTagIds []int64, addPictureIds []int64, removePictureIds []int64, match *models.TransactionMatch) error {
 	if transaction.Uid <= 0 {
 		return errs.ErrUserIdInvalid
 	}
@@ -895,6 +900,9 @@ func (s *TransactionService) ModifyTransaction(c core.Context, transaction *mode
 	}
 
 	err := s.UserDataDB(transaction.Uid).DoTransaction(c, func(sess datastore.DatabaseSession) error {
+		if err := checkTransactionMatch(sess, transaction.Uid, transaction.TransactionId, match); err != nil {
+			return err
+		}
 		// Get and verify current transaction
 		oldTransaction := &models.Transaction{}
 		has, err := sess.ID(transaction.TransactionId).Where("uid=? AND deleted=?", transaction.Uid, false).Get(oldTransaction)
@@ -1896,6 +1904,11 @@ func (s *TransactionService) MoveAllTransactionsBetweenAccounts(c core.Context, 
 
 // DeleteTransaction deletes an existed transaction from database
 func (s *TransactionService) DeleteTransaction(c core.Context, uid int64, transactionId int64) error {
+	return s.DeleteTransactionIfCurrent(c, uid, transactionId, nil)
+}
+
+// DeleteTransactionIfCurrent checks the optional snapshot inside the delete transaction.
+func (s *TransactionService) DeleteTransactionIfCurrent(c core.Context, uid int64, transactionId int64, match *models.TransactionMatch) error {
 	if uid <= 0 {
 		return errs.ErrUserIdInvalid
 	}
@@ -1918,6 +1931,9 @@ func (s *TransactionService) DeleteTransaction(c core.Context, uid int64, transa
 	}
 
 	return s.UserDataDB(uid).DoTransaction(c, func(sess datastore.DatabaseSession) error {
+		if err := checkTransactionMatch(sess, uid, transactionId, match); err != nil {
+			return err
+		}
 		// Get and verify current transaction
 		oldTransaction := &models.Transaction{}
 		has, err := sess.ID(transactionId).Where("uid=? AND deleted=?", uid, false).Get(oldTransaction)

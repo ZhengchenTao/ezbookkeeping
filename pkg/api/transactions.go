@@ -1150,6 +1150,9 @@ func (a *TransactionsApi) TransactionGetHandler(c *core.WebContext) (any, *errs.
 	}
 
 	if transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_IN {
+		if transactionGetReq.WithRevision {
+			return nil, errs.ErrTransactionTypeInvalid
+		}
 		transaction = a.transactions.GetRelatedTransferTransaction(transaction)
 	}
 
@@ -1204,7 +1207,7 @@ func (a *TransactionsApi) TransactionGetHandler(c *core.WebContext) (any, *errs.
 		}
 	}
 
-	if transactionGetReq.WithPictures && a.CurrentConfig().EnableTransactionPictures {
+	if (transactionGetReq.WithPictures || transactionGetReq.WithRevision) && a.CurrentConfig().EnableTransactionPictures {
 		pictureInfos, err = a.transactionPictures.GetPictureInfosByTransactionId(c, uid, transaction.TransactionId)
 
 		if err != nil {
@@ -1220,6 +1223,14 @@ func (a *TransactionsApi) TransactionGetHandler(c *core.WebContext) (any, *errs.
 	if transactionResp == nil {
 		log.Warnf(c, "[transactions.TransactionGetHandler] failed to assemble transaction response for transaction \"id:%d\" of user \"uid:%d\"", transaction.TransactionId, uid)
 		return nil, errs.ErrSystemError
+	}
+
+	if transactionGetReq.WithRevision {
+		revision, err := a.transactions.GetTransactionRevision(c, uid, transaction, transactionTagIds, a.transactionPictures.GetTransactionPictureIds(pictureInfos))
+		if err != nil {
+			return nil, errs.Or(err, errs.ErrOperationFailed)
+		}
+		transactionResp.Revision = revision
 	}
 
 	if !transactionGetReq.TrimAccount {
@@ -1242,7 +1253,7 @@ func (a *TransactionsApi) TransactionGetHandler(c *core.WebContext) (any, *errs.
 		transactionResp.Tags = a.getTransactionTagInfoResponses(transactionTagIds, tagMap)
 	}
 
-	if transactionGetReq.WithPictures && a.CurrentConfig().EnableTransactionPictures && len(pictureInfos) > 0 {
+	if (transactionGetReq.WithPictures || transactionGetReq.WithRevision) && a.CurrentConfig().EnableTransactionPictures && len(pictureInfos) > 0 {
 		pictureToken, err := a.GetTransactionPictureToken(c, uid)
 
 		if err != nil {
@@ -1430,6 +1441,9 @@ func (a *TransactionsApi) TransactionModifyHandler(c *core.WebContext) (any, *er
 		log.Warnf(c, "[transactions.TransactionModifyHandler] parse request failed, because %s", err.Error())
 		return nil, errs.NewIncompleteOrIncorrectSubmissionError(err)
 	}
+	if transactionModifyReq.IfMatch != nil {
+		transactionModifyReq.Id = transactionModifyReq.IfMatch.Id
+	}
 
 	clientTimezone, err := c.GetClientTimezone()
 
@@ -1526,6 +1540,17 @@ func (a *TransactionsApi) TransactionModifyHandler(c *core.WebContext) (any, *er
 	}
 
 	transactionPictureIds := a.transactionPictures.GetTransactionPictureIds(transactionPictureInfos)
+
+	if match := transactionModifyReq.IfMatch; match != nil {
+		// The child diff computed below must use the same base as the final write.
+		revision, err := a.transactions.GetTransactionRevision(c, uid, transaction, transactionTagIds, transactionPictureIds)
+		if err != nil {
+			return nil, errs.Or(err, errs.ErrOperationFailed)
+		}
+		if revision != match.Revision {
+			return nil, errs.ErrTransactionRevisionMismatch
+		}
+	}
 
 	newTransaction := &models.Transaction{
 		TransactionId:     transaction.TransactionId,
@@ -1628,7 +1653,7 @@ func (a *TransactionsApi) TransactionModifyHandler(c *core.WebContext) (any, *er
 		}
 	}
 
-	err = a.transactions.ModifyTransaction(c, newTransaction, changeToTransfer, len(transactionTagIds), addTransactionTagIds, removeTransactionTagIds, addTransactionPictureIds, removeTransactionPictureIds)
+	err = a.transactions.ModifyTransactionIfCurrent(c, newTransaction, changeToTransfer, len(transactionTagIds), addTransactionTagIds, removeTransactionTagIds, addTransactionPictureIds, removeTransactionPictureIds, transactionModifyReq.IfMatch)
 
 	if err != nil {
 		log.Errorf(c, "[transactions.TransactionModifyHandler] failed to update transaction \"id:%d\" for user \"uid:%d\", because %s", transactionModifyReq.Id, uid, err.Error())
@@ -2454,6 +2479,9 @@ func (a *TransactionsApi) TransactionDeleteHandler(c *core.WebContext) (any, *er
 		log.Warnf(c, "[transactions.TransactionDeleteHandler] parse request failed, because %s", err.Error())
 		return nil, errs.NewIncompleteOrIncorrectSubmissionError(err)
 	}
+	if transactionDeleteReq.IfMatch != nil {
+		transactionDeleteReq.Id = transactionDeleteReq.IfMatch.Id
+	}
 
 	clientTimezone, err := c.GetClientTimezone()
 
@@ -2498,7 +2526,7 @@ func (a *TransactionsApi) TransactionDeleteHandler(c *core.WebContext) (any, *er
 		return nil, errs.ErrCannotDeleteTransactionWithThisTransactionTime
 	}
 
-	err = a.transactions.DeleteTransaction(c, uid, transactionDeleteReq.Id)
+	err = a.transactions.DeleteTransactionIfCurrent(c, uid, transactionDeleteReq.Id, transactionDeleteReq.IfMatch)
 
 	if err != nil {
 		log.Errorf(c, "[transactions.TransactionDeleteHandler] failed to delete transaction \"id:%d\" for user \"uid:%d\", because %s", transactionDeleteReq.Id, uid, err.Error())

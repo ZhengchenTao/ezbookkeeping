@@ -179,9 +179,18 @@ type TransactionCreateRequest struct {
 	ClientSessionId      string                         `json:"clientSessionId"`
 }
 
+// TransactionMatch binds an optional conditional write to an observed resource.
+// The ID is carried here instead of at the top level so older servers reject
+// the request rather than silently treating it as an unconditional operation.
+type TransactionMatch struct {
+	Id       int64  `json:"id,string" binding:"required,min=1"`
+	Revision string `json:"revision" binding:"required,len=64,hexadecimal"`
+}
+
 // TransactionModifyRequest represents all parameters of transaction modification request
 type TransactionModifyRequest struct {
-	Id                   int64                          `json:"id,string" binding:"required,min=1"`
+	Id                   int64                          `json:"id,string,omitzero" binding:"required_without=IfMatch,excluded_with=IfMatch,omitempty,min=1"`
+	IfMatch              *TransactionMatch              `json:"ifMatch,omitempty"`
 	Type                 TransactionType                `json:"type" binding:"required"`
 	CategoryId           int64                          `json:"categoryId,string"`
 	Time                 int64                          `json:"time" binding:"required,min=1"`
@@ -357,6 +366,7 @@ type TransactionAmountsRequestItem struct {
 // TransactionGetRequest represents all parameters of transaction getting request
 type TransactionGetRequest struct {
 	Id           int64 `form:"id,string" binding:"required,min=1"`
+	WithRevision bool  `form:"with_revision"`
 	WithPictures bool  `form:"with_pictures"`
 	TrimAccount  bool  `form:"trim_account"`
 	TrimCategory bool  `form:"trim_category"`
@@ -401,7 +411,8 @@ type TransactionMoveBetweenAccountsRequest struct {
 
 // TransactionDeleteRequest represents all parameters of transaction deleting request
 type TransactionDeleteRequest struct {
-	Id int64 `json:"id,string" binding:"required,min=1"`
+	Id      int64             `json:"id,string,omitzero" binding:"required_without=IfMatch,excluded_with=IfMatch,omitempty,min=1"`
+	IfMatch *TransactionMatch `json:"ifMatch,omitempty"`
 }
 
 // TransactionBatchDeleteRequest represents all parameters of transaction batch deleting request
@@ -425,6 +436,7 @@ type TransactionGeoLocationResponse struct {
 // TransactionInfoResponse represents a view-object of transaction
 type TransactionInfoResponse struct {
 	Id                   int64                                    `json:"id,string"`
+	Revision             string                                   `json:"revision,omitempty"`
 	TimeSequenceId       int64                                    `json:"timeSequenceId,string"`
 	Type                 TransactionType                          `json:"type"`
 	CategoryId           int64                                    `json:"categoryId,string"`
